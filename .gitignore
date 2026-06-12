@@ -1,0 +1,9 @@
+.DS_Store
+build/
+dist/
+*.pkg
+*.xcarchive
+DerivedData/
+*.log
+*.err
+

@@ -1,0 +1,23 @@
+#!/bin/bash
+set -e
+
+HELPER_ID="com.local.fancontrol.helper"
+HELPER_PATH="/Library/PrivilegedHelperTools/${HELPER_ID}"
+PLIST_PATH="/Library/LaunchDaemons/${HELPER_ID}.plist"
+APP_PATH="/Applications/FanControl.app"
+
+if [[ -d "${APP_PATH}" ]]; then
+    chown -R root:wheel "${APP_PATH}"
+    chmod -R go+rX "${APP_PATH}"
+fi
+
+chown root:wheel "${HELPER_PATH}"
+chmod 755 "${HELPER_PATH}"
+chown root:wheel "${PLIST_PATH}"
+chmod 644 "${PLIST_PATH}"
+
+launchctl bootout "system/${HELPER_ID}" >/dev/null 2>&1 || true
+launchctl bootstrap system "${PLIST_PATH}"
+launchctl kickstart -k "system/${HELPER_ID}"
+
+exit 0

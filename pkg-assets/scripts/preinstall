@@ -1,0 +1,7 @@
+#!/bin/bash
+set -e
+
+HELPER_ID="com.local.fancontrol.helper"
+launchctl bootout "system/${HELPER_ID}" >/dev/null 2>&1 || true
+
+exit 0
