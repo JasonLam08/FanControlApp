@@ -27,6 +27,16 @@ open FanControl-Installer-1.0.5.dmg
 - 睡眠或熄屏前会自动恢复风扇为 Auto；唤醒后会恢复之前的手动目标转速。
 - App 图标使用 08B 风格的蓝色风扇图案。
 
+### 界面截图
+
+![菜单栏状态](docs/screenshots/menu-bar-status.png)
+
+菜单栏只显示风扇图标和当前温度，不展示风扇转速。手动模式下风扇图标会变为蓝色，温度文字会根据温度区间变色。
+
+![手动模式弹窗](docs/screenshots/popover-manual-mode.png)
+
+弹窗中展示 CPU/GPU 温度、两个风扇的当前 RPM、手动目标转速和最大/最小转速。底部的 FAN MODE 可在 Auto、Normal、Boost、Max 之间切换，也可以一键卸载或退出应用。
+
 ### 环境要求
 
 - macOS 12.0+
@@ -128,6 +138,16 @@ open FanControl-Installer-1.0.5.dmg
 - Auto mode still reads and displays fan RPM.
 - Before sleep or screen sleep, the app restores fans to Auto; after wake, it reapplies the previous manual targets.
 - App bundle icon uses the 08B-style blue fan logo.
+
+### Screenshots
+
+![Menu bar status](docs/screenshots/menu-bar-status.png)
+
+The menu bar only shows the fan icon and current temperature, without fan RPM. In manual mode, the fan icon turns blue, and the temperature text changes color based on the current temperature range.
+
+![Manual mode popover](docs/screenshots/popover-manual-mode.png)
+
+The popover shows CPU/GPU temperatures, current RPM for both fans, manual target RPM, and min/max RPM limits. The FAN MODE section switches between Auto, Normal, Boost, and Max, with quick access to uninstall and quit actions.
 
 ### Requirements
 
