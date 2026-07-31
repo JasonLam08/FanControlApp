@@ -57,7 +57,9 @@ class FanManager: ObservableObject {
     private var lastSchedulePhase: Bool?
     private var pendingScheduleApplication = false
     private var scheduleApplicationPending = false
+    private var scheduleOwnsFanMode = false
     private var savedManualTargetsBeforeSleep: [Int: Double] = [:]
+    private var savedManualTargetsWereScheduled = false
     private var sleepAutoModeActive = false
     private let smcService = SMCService()
     private let hidSensorService = HIDSensorService()
@@ -121,6 +123,7 @@ class FanManager: ObservableObject {
         }
 
         let wasEnabled = schedule.isEnabled
+        let scheduleOwnedFanMode = scheduleOwnsFanMode
         schedule = newSchedule
         FanScheduleStore.save(newSchedule)
         lastSchedulePhase = nil
@@ -138,9 +141,12 @@ class FanManager: ObservableObject {
             scheduleBoundaryTimer?.invalidate()
             scheduleBoundaryTimer = nil
 
-            if wasEnabled {
+            scheduleOwnsFanMode = false
+            if wasEnabled, scheduleOwnedFanMode {
                 log("Schedule disabled; restoring Apple Auto mode")
                 resetAllToAuto()
+            } else if wasEnabled {
+                log("Schedule disabled outside its active window; preserving the current fan mode")
             }
         }
         return true
@@ -188,22 +194,34 @@ class FanManager: ObservableObject {
         scheduleNextBoundary(after: now)
 
         guard force || phaseChanged || scheduleApplicationPending else { return }
-        guard !fans.isEmpty else {
+        let action = FanScheduleTransitionPolicy.action(
+            isActive: active,
+            scheduleOwnsFanMode: scheduleOwnsFanMode
+        )
+        guard action == .preserveCurrentMode || !fans.isEmpty else {
             pendingScheduleApplication = true
             return
         }
 
         pendingScheduleApplication = false
-        if active {
+        switch action {
+        case .applyScheduledMode:
             log("Schedule start: applying \(schedule.mode.title) mode")
+            scheduleOwnsFanMode = true
             scheduleApplicationPending = true
             isScheduleApplied = false
             setAllFansPercent(schedule.mode.speedPercent)
-        } else {
+        case .restoreAuto:
             log("Schedule end: restoring Apple Auto mode")
+            scheduleOwnsFanMode = false
             scheduleApplicationPending = false
             isScheduleApplied = false
             resetAllToAuto()
+        case .preserveCurrentMode:
+            scheduleOwnsFanMode = false
+            scheduleApplicationPending = false
+            isScheduleApplied = false
+            log("Schedule is outside its active window; preserving the current fan mode")
         }
     }
 
@@ -265,11 +283,13 @@ class FanManager: ObservableObject {
         })
 
         guard !manualTargets.isEmpty else {
+            savedManualTargetsWereScheduled = false
             log("Sleep: no manual fan targets to preserve")
             return
         }
 
         savedManualTargetsBeforeSleep = manualTargets
+        savedManualTargetsWereScheduled = scheduleOwnsFanMode
         sleepAutoModeActive = true
         log("Sleep: preserving manual fan targets \(manualTargets.map { "F\($0.key + 1)=\(Int($0.value))" }.joined(separator: ", ")); restoring auto")
 
@@ -299,16 +319,25 @@ class FanManager: ObservableObject {
     }
 
     func restoreAfterWake() {
-        if schedule.isEnabled {
+        let scheduleIsActive = schedule.isEnabled && schedule.isActive(at: Date())
+        if scheduleIsActive {
             savedManualTargetsBeforeSleep = [:]
+            savedManualTargetsWereScheduled = false
             sleepAutoModeActive = false
-            log("Wake: reconciling the daily schedule")
+            log("Wake: active schedule will reapply \(schedule.mode.title) mode")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 self.lastSchedulePhase = nil
                 self.reconcileSchedule(force: true)
                 self.startBurstRefresh(duration: 8.0, interval: 0.7)
             }
             return
+        }
+
+        let savedModeWasScheduled = savedManualTargetsWereScheduled
+        savedManualTargetsWereScheduled = false
+        if schedule.isEnabled {
+            lastSchedulePhase = nil
+            reconcileSchedule(force: true)
         }
 
         guard sleepAutoModeActive else {
@@ -319,6 +348,15 @@ class FanManager: ObservableObject {
         let targets = savedManualTargetsBeforeSleep
         savedManualTargetsBeforeSleep = [:]
         sleepAutoModeActive = false
+
+        guard FanScheduleTransitionPolicy.shouldRestoreSavedManualMode(
+            scheduleIsActive: scheduleIsActive,
+            savedModeWasScheduled: savedModeWasScheduled
+        ) else {
+            log("Wake: scheduled window ended while asleep; remaining in Apple Auto mode")
+            startBurstRefresh(duration: 4.0, interval: 0.8)
+            return
+        }
 
         guard !targets.isEmpty else {
             startBurstRefresh(duration: 4.0, interval: 0.8)

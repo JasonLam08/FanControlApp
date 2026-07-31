@@ -40,6 +40,28 @@ enum ScheduledFanMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum FanScheduleControlAction: Equatable {
+    case applyScheduledMode
+    case restoreAuto
+    case preserveCurrentMode
+}
+
+enum FanScheduleTransitionPolicy {
+    static func action(isActive: Bool, scheduleOwnsFanMode: Bool) -> FanScheduleControlAction {
+        if isActive {
+            return .applyScheduledMode
+        }
+        return scheduleOwnsFanMode ? .restoreAuto : .preserveCurrentMode
+    }
+
+    static func shouldRestoreSavedManualMode(
+        scheduleIsActive: Bool,
+        savedModeWasScheduled: Bool
+    ) -> Bool {
+        !scheduleIsActive && !savedModeWasScheduled
+    }
+}
+
 struct DailyFanSchedule: Equatable {
     static let minutesPerDay = 24 * 60
     static let defaultValue = DailyFanSchedule(

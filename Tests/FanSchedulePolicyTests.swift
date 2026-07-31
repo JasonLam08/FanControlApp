@@ -69,6 +69,7 @@ enum FanSchedulePolicyTests {
         let dstHour = dstBoundary.map { losAngeles.component(.hour, from: $0) }
         expect(dstHour == 3, "DST gap advances to the next valid time")
 
+        testScheduleControlBoundaries()
         testSchedulePersistence()
 
         guard failures == 0 else {
@@ -76,6 +77,51 @@ enum FanSchedulePolicyTests {
             exit(1)
         }
         print("FanSchedulePolicyTests: all tests passed")
+    }
+
+    private static func testScheduleControlBoundaries() {
+        expect(
+            FanScheduleTransitionPolicy.action(
+                isActive: false,
+                scheduleOwnsFanMode: false
+            ) == .preserveCurrentMode,
+            "opening outside the schedule preserves a user-selected manual mode"
+        )
+        expect(
+            FanScheduleTransitionPolicy.action(
+                isActive: true,
+                scheduleOwnsFanMode: false
+            ) == .applyScheduledMode,
+            "start boundary applies the scheduled mode"
+        )
+        expect(
+            FanScheduleTransitionPolicy.action(
+                isActive: false,
+                scheduleOwnsFanMode: true
+            ) == .restoreAuto,
+            "end boundary restores Auto only after the schedule owned the fan mode"
+        )
+        expect(
+            FanScheduleTransitionPolicy.shouldRestoreSavedManualMode(
+                scheduleIsActive: false,
+                savedModeWasScheduled: false
+            ),
+            "wake outside the schedule restores a saved user manual mode"
+        )
+        expect(
+            !FanScheduleTransitionPolicy.shouldRestoreSavedManualMode(
+                scheduleIsActive: false,
+                savedModeWasScheduled: true
+            ),
+            "wake after a scheduled window does not restore the expired scheduled mode"
+        )
+        expect(
+            !FanScheduleTransitionPolicy.shouldRestoreSavedManualMode(
+                scheduleIsActive: true,
+                savedModeWasScheduled: false
+            ),
+            "an active schedule takes precedence over a saved manual mode on wake"
+        )
     }
 
     private static func testSchedulePersistence() {

@@ -3,6 +3,7 @@ set -euo pipefail
 
 VERSION="${1:-1.0.5}"
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+OUTPUT_DIR="${2:-${APP_DIR}/dist}"
 STAMP="$(date +%Y%m%d%H%M%S)"
 
 ROOT="/private/tmp/FanControlPkgRoot-${VERSION}-${STAMP}"
@@ -11,7 +12,7 @@ DMGROOT="/private/tmp/FanControlDMG-${VERSION}-${STAMP}"
 RAW_PKG="/private/tmp/FanControl-${VERSION}-${STAMP}.pkg"
 CLEAN_PKG="/private/tmp/FanControl-${VERSION}-clean-${STAMP}.pkg"
 COMPONENTS="/private/tmp/FanControl-components-${VERSION}-${STAMP}.plist"
-OUT="${APP_DIR}/dist/FanControl-Installer-${VERSION}.dmg"
+OUT="${OUTPUT_DIR}/FanControl-Installer-${VERSION}.dmg"
 
 "${APP_DIR}/build.sh"
 
@@ -21,7 +22,7 @@ mkdir -p \
     "${ROOT}/Library/LaunchDaemons" \
     "${UNPACK}" \
     "${DMGROOT}" \
-    "${APP_DIR}/dist"
+    "${OUTPUT_DIR}"
 
 ditto --norsrc "${APP_DIR}/build/FanControl.app" "${ROOT}/Applications/FanControl.app"
 ditto --norsrc "${APP_DIR}/build/FanControlHelper" "${ROOT}/Library/PrivilegedHelperTools/com.local.fancontrol.helper"
@@ -57,4 +58,3 @@ hdiutil verify "${OUT}"
 
 echo "Created ${OUT}"
 shasum -a 256 "${OUT}"
-

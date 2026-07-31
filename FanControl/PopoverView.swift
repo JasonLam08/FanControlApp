@@ -188,6 +188,12 @@ struct PopoverContentView: View {
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
+                    if fanManager.schedule.isEnabled && !fanManager.isScheduleActive {
+                        Text("Outside window · current mode stays unchanged")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundColor(.blue.opacity(0.85))
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer()
@@ -207,7 +213,7 @@ struct PopoverContentView: View {
     }
 
     private var scheduleBadgeText: String {
-        guard fanManager.isScheduleActive else { return "ON" }
+        guard fanManager.isScheduleActive else { return "WAITING" }
         return fanManager.isScheduleApplied ? "RUNNING" : "STARTING"
     }
 
@@ -631,7 +637,7 @@ struct FanScheduleEditor: View {
             Image(systemName: "shield.checkerboard")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.green)
-            Text("“Stop” restores Apple Auto mode; it never disables the Mac’s thermal protection. Manual changes remain possible, and the next schedule boundary takes control again.")
+            Text("Outside the active window, the timer leaves your current manual mode unchanged. “Start” applies the selected mode and “Stop” restores Apple Auto. Thermal protection always remains active.")
                 .font(.system(size: 10))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

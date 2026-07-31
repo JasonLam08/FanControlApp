@@ -89,6 +89,8 @@ sudo ./install-helper.sh
 ```bash
 chmod +x package-dmg.sh
 ./package-dmg.sh 1.0.5
+# 可选：第二个参数指定导出目录
+./package-dmg.sh 1.0.5 /Users/your-name/Downloads
 ```
 
 打包脚本会生成一个最小安装包，只包含：
@@ -217,6 +219,8 @@ The packaged DMG installs the app, helper, and LaunchDaemon together.
 ```bash
 chmod +x package-dmg.sh
 ./package-dmg.sh 1.0.5
+# Optional: pass the export directory as the second argument
+./package-dmg.sh 1.0.5 /Users/your-name/Downloads
 ```
 
 The script creates a minimal installer DMG with only:
