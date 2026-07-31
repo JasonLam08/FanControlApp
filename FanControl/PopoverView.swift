@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PopoverContentView: View {
     @ObservedObject var fanManager: FanManager
+    @State private var isShowingSchedule = false
     private let popoverBackground = Color(red: 0.075, green: 0.082, blue: 0.092).opacity(0.98)
     private let panelBackground = Color(red: 0.115, green: 0.125, blue: 0.138).opacity(0.96)
 
@@ -22,6 +23,7 @@ struct PopoverContentView: View {
                         // Fan mode buttons
                         if !fanManager.fans.isEmpty {
                             fanModeSection
+                            scheduleSection
                         }
                     } else {
                         noDataView
@@ -33,8 +35,11 @@ struct PopoverContentView: View {
             Divider().padding(.horizontal, 12)
             footerSection
         }
-        .frame(width: 320, height: 460)
+        .frame(width: 340, height: 520)
         .background(popoverBackground)
+        .sheet(isPresented: $isShowingSchedule) {
+            FanScheduleEditor(fanManager: fanManager)
+        }
     }
 
     private var headerSection: some View {
@@ -76,20 +81,134 @@ struct PopoverContentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                ModeButton(title: "Auto", icon: "arrow.triangle.2.circlepath", color: .blue) {
-                    fanManager.resetAllToAuto()
+                ModeButton(
+                    title: "Auto",
+                    icon: "arrow.triangle.2.circlepath",
+                    color: .blue,
+                    isSelected: displayedPreset == "Auto",
+                    isApplying: applyingPreset == "Auto"
+                ) {
+                    fanManager.requestAllToAuto()
                 }
-                ModeButton(title: "Normal", icon: "wind", color: .green) {
+                ModeButton(
+                    title: "Normal",
+                    icon: "wind",
+                    color: .green,
+                    isSelected: displayedPreset == "Normal",
+                    isApplying: applyingPreset == "Normal"
+                ) {
                     fanManager.setAllFansPercent(0.40)
                 }
-                ModeButton(title: "Boost", icon: "flame", color: .orange) {
+                ModeButton(
+                    title: "Boost",
+                    icon: "flame",
+                    color: .orange,
+                    isSelected: displayedPreset == "Boost",
+                    isApplying: applyingPreset == "Boost"
+                ) {
                     fanManager.setAllFansPercent(0.70)
                 }
-                ModeButton(title: "Max", icon: "bolt.fill", color: .red) {
+                ModeButton(
+                    title: "Max",
+                    icon: "bolt.fill",
+                    color: .red,
+                    isSelected: displayedPreset == "Max",
+                    isApplying: applyingPreset == "Max"
+                ) {
                     fanManager.setAllFansPercent(1.0)
                 }
             }
+
+            if !fanManager.controlStatus.isEmpty {
+                HStack(spacing: 6) {
+                    if fanManager.isApplyingMode {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: fanManager.hasControlError
+                              ? "exclamationmark.triangle.fill"
+                              : "checkmark.circle.fill")
+                    }
+                    Text(fanManager.controlStatus)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(fanManager.hasControlError ? .red : .secondary)
+                .padding(.horizontal, 2)
+                .accessibilityElement(children: .combine)
+            }
         }
+    }
+
+    private var displayedPreset: String? {
+        fanManager.requestedPreset ?? fanManager.activePreset
+    }
+
+    private var applyingPreset: String? {
+        fanManager.isApplyingMode ? fanManager.requestedPreset : nil
+    }
+
+    private var scheduleSection: some View {
+        Button(action: { isShowingSchedule = true }) {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9)
+                        .fill(LinearGradient(
+                            colors: [
+                                Color(red: 0.31, green: 0.36, blue: 1.0),
+                                Color(red: 0.04, green: 0.65, blue: 1.0)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ))
+                        .frame(width: 38, height: 38)
+                    Image(systemName: "clock.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text("Daily Timer")
+                            .font(.system(size: 12, weight: .semibold))
+                        if fanManager.schedule.isEnabled {
+                            Text(scheduleBadgeText)
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(fanManager.isScheduleApplied ? .green : .blue)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background((fanManager.isScheduleApplied ? Color.green : Color.blue).opacity(0.14))
+                                .cornerRadius(5)
+                        }
+                    }
+                    Text(fanManager.schedule.isEnabled
+                         ? fanManager.scheduleSummaryText
+                         : "Set a daily start and stop time")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .padding(10)
+            .background(panelBackground)
+            .cornerRadius(9)
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .stroke(Color.white.opacity(0.06), lineWidth: 1)
+            )
+        }
+        .buttonStyle(PlainButtonStyle())
+    }
+
+    private var scheduleBadgeText: String {
+        guard fanManager.isScheduleActive else { return "ON" }
+        return fanManager.isScheduleApplied ? "RUNNING" : "STARTING"
     }
 
     private var noDataView: some View {
@@ -331,16 +450,345 @@ struct ModeButton: View {
     let title: String
     let icon: String
     let color: Color
+    let isSelected: Bool
+    let isApplying: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 14))
+                Group {
+                    if isApplying {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: icon).font(.system(size: 14))
+                    }
+                }
+                .frame(height: 16)
                 Text(title).font(.system(size: 9, weight: .medium))
             }
             .frame(maxWidth: .infinity).padding(.vertical, 8)
-            .background(color.opacity(0.12)).foregroundColor(color).cornerRadius(6)
-        }.buttonStyle(.borderless)
+            .background(color.opacity(isSelected ? 0.28 : 0.12))
+            .foregroundColor(color)
+            .cornerRadius(6)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(color.opacity(isSelected ? 0.85 : 0), lineWidth: 1.2)
+            )
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("\(title) fan mode")
+        .accessibilityValue(isApplying ? "Applying" : (isSelected ? "Selected" : "Not selected"))
+    }
+}
+
+// MARK: - Daily Schedule Editor
+
+struct FanScheduleEditor: View {
+    @ObservedObject var fanManager: FanManager
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var isEnabled: Bool
+    @State private var startTime: Date
+    @State private var endTime: Date
+    @State private var selectedMode: ScheduledFanMode
+    @State private var validationMessage = ""
+
+    private let background = Color(red: 0.065, green: 0.071, blue: 0.082)
+    private let panel = Color(red: 0.105, green: 0.116, blue: 0.132)
+    private let accent = Color(red: 0.18, green: 0.55, blue: 1.0)
+
+    init(fanManager: FanManager) {
+        self.fanManager = fanManager
+        let schedule = fanManager.schedule
+        _isEnabled = State(initialValue: schedule.isEnabled)
+        _startTime = State(initialValue: Self.date(for: schedule.startMinutes))
+        _endTime = State(initialValue: Self.date(for: schedule.endMinutes))
+        _selectedMode = State(initialValue: schedule.mode)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    timeSection
+                    modeSection
+                    safetyNote
+
+                    if !validationMessage.isEmpty {
+                        Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(20)
+            }
+
+            footer
+        }
+        .frame(width: 420, height: 580)
+        .background(background)
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(LinearGradient(
+                        colors: [Color(red: 0.34, green: 0.35, blue: 1.0), accent],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ))
+                    .frame(width: 46, height: 46)
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Daily Fan Schedule")
+                    .font(.system(size: 16, weight: .bold))
+                Text("Runs automatically at the same time every day")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+
+            Spacer()
+            Toggle("", isOn: $isEnabled)
+                .labelsHidden()
+                .toggleStyle(SwitchToggleStyle(tint: accent))
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 18)
+        .background(panel)
+    }
+
+    private var timeSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionLabel("ACTIVE WINDOW")
+
+            HStack(spacing: 10) {
+                ScheduleTimeField(
+                    title: "START",
+                    subtitle: "Fan mode begins",
+                    icon: "play.fill",
+                    color: .green,
+                    selection: $startTime
+                )
+
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.secondary)
+
+                ScheduleTimeField(
+                    title: "STOP",
+                    subtitle: "Returns to Auto",
+                    icon: "stop.fill",
+                    color: accent,
+                    selection: $endTime
+                )
+            }
+
+            if startMinutes > endMinutes {
+                Label("Stop time is on the next day", systemImage: "moon.stars.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(Color(red: 0.61, green: 0.66, blue: 1.0))
+            } else if startMinutes == endMinutes {
+                Label("Choose different start and stop times", systemImage: "exclamationmark.circle.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.orange)
+            }
+        }
+        .padding(14)
+        .background(panel)
+        .cornerRadius(12)
+    }
+
+    private var modeSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionLabel("MODE WHEN ACTIVE")
+
+            HStack(spacing: 9) {
+                ForEach(ScheduledFanMode.allCases) { mode in
+                    ScheduleModeChoice(
+                        mode: mode,
+                        isSelected: selectedMode == mode,
+                        action: { selectedMode = mode }
+                    )
+                }
+            }
+        }
+        .padding(14)
+        .background(panel)
+        .cornerRadius(12)
+    }
+
+    private var safetyNote: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "shield.checkerboard")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.green)
+            Text("“Stop” restores Apple Auto mode; it never disables the Mac’s thermal protection. Manual changes remain possible, and the next schedule boundary takes control again.")
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.green.opacity(0.07))
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.green.opacity(0.14), lineWidth: 1)
+        )
+    }
+
+    private var footer: some View {
+        HStack {
+            Button("Cancel") {
+                presentationMode.wrappedValue.dismiss()
+            }
+            .buttonStyle(.borderless)
+
+            Spacer()
+
+            Button(action: save) {
+                Text("Save Schedule")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+            }
+            .buttonStyle(PlainButtonStyle())
+            .foregroundColor(.white)
+            .background(accent)
+            .cornerRadius(7)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(panel)
+    }
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundColor(.secondary)
+    }
+
+    private var startMinutes: Int { Self.minutes(from: startTime) }
+    private var endMinutes: Int { Self.minutes(from: endTime) }
+
+    private func save() {
+        validationMessage = ""
+        var schedule = DailyFanSchedule(
+            isEnabled: isEnabled,
+            startMinutes: startMinutes,
+            endMinutes: endMinutes,
+            mode: selectedMode
+        )
+
+        // Turning a rule off must always be possible. If the user made the draft
+        // times equal, preserve the last valid range while disabling it.
+        if !isEnabled && !schedule.isValid {
+            schedule.startMinutes = fanManager.schedule.startMinutes
+            schedule.endMinutes = fanManager.schedule.endMinutes
+        }
+
+        guard schedule.isValid else {
+            validationMessage = "Start and stop time cannot be the same."
+            return
+        }
+
+        guard fanManager.updateSchedule(schedule) else {
+            validationMessage = "The schedule could not be saved. Please check the times."
+            return
+        }
+        presentationMode.wrappedValue.dismiss()
+    }
+
+    private static func date(for minutes: Int) -> Date {
+        let calendar = Calendar.current
+        let startOfDay = calendar.startOfDay(for: Date())
+        return calendar.date(byAdding: .minute, value: minutes, to: startOfDay) ?? startOfDay
+    }
+
+    private static func minutes(from date: Date) -> Int {
+        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return (components.hour ?? 0) * 60 + (components.minute ?? 0)
+    }
+}
+
+private struct ScheduleTimeField: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let color: Color
+    @Binding var selection: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(color)
+                Text(title)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.secondary)
+            }
+            DatePicker("", selection: $selection, displayedComponents: .hourAndMinute)
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(subtitle)
+                .font(.system(size: 9))
+                .foregroundColor(.secondary)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.16))
+        .cornerRadius(9)
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .stroke(color.opacity(0.18), lineWidth: 1)
+        )
+    }
+}
+
+private struct ScheduleModeChoice: View {
+    let mode: ScheduledFanMode
+    let isSelected: Bool
+    let action: () -> Void
+
+    private var color: Color {
+        switch mode {
+        case .normal: return .green
+        case .boost: return .orange
+        case .max: return .red
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: mode.systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(mode.title)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(mode.subtitle)
+                    .font(.system(size: 9, weight: .medium))
+                    .opacity(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .foregroundColor(isSelected ? color : .secondary)
+            .background(isSelected ? color.opacity(0.13) : Color.black.opacity(0.12))
+            .cornerRadius(9)
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .stroke(isSelected ? color.opacity(0.55) : Color.white.opacity(0.05), lineWidth: 1)
+            )
+        }
+        .buttonStyle(PlainButtonStyle())
     }
 }

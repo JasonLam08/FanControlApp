@@ -13,6 +13,7 @@ SOURCES=(
     "FanControl/SMCService.swift"
     "FanControl/HIDSensorService.swift"
     "FanControl/HelperClient.swift"
+    "FanControl/FanSchedule.swift"
     "FanControl/FanManager.swift"
     "FanControl/PopoverView.swift"
     "FanControl/AppDelegate.swift"
@@ -23,6 +24,8 @@ HELPER_SOURCES=(
     "FanControl/SMCService.swift"
     "FanControl/FanControlHelper.swift"
 )
+
+ARCH=$(uname -m)
 
 echo "╔══════════════════════════════════════╗"
 echo "║     Fan Control — Build Script       ║"
@@ -42,17 +45,28 @@ mkdir -p "${BUILD_DIR}/ModuleCache"
 # Copy Info.plist
 cp Info.plist "${APP_BUNDLE}/Contents/"
 
-# Generate .icns if iconset exists and iconutil is available
-if [ -d "AppIcon.iconset" ] && command -v iconutil &>/dev/null; then
+# Generate .icns, with a local encoder fallback for Command Line Tools systems
+if [ -d "AppIcon.iconset" ]; then
     echo "→ Generating app icon..."
-    iconutil -c icns "AppIcon.iconset" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+    if ! command -v iconutil &>/dev/null || \
+       ! iconutil -c icns "AppIcon.iconset" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"; then
+        echo "→ iconutil unavailable or rejected the iconset; using bundled ICNS encoder..."
+        swiftc \
+            -target "${ARCH}-apple-macosx12.0" \
+            -module-cache-path "${BUILD_DIR}/ModuleCache" \
+            -O \
+            -o "${BUILD_DIR}/CreateICNS" \
+            "Tools/CreateICNS.swift"
+        "${BUILD_DIR}/CreateICNS" \
+            "AppIcon.iconset" \
+            "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+        rm -f "${BUILD_DIR}/CreateICNS"
+    fi
 elif [ -f "AppIcon.icns" ]; then
     echo "→ Copying app icon..."
     cp "AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/"
 fi
 
-# Detect architecture
-ARCH=$(uname -m)
 echo "→ Building for ${ARCH}..."
 
 # Compile

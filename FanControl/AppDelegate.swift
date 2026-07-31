@@ -12,7 +12,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         fanManager = FanManager()
 
         popover = NSPopover()
-        popover.contentSize = NSSize(width: 320, height: 460)
+        popover.contentSize = NSSize(width: 340, height: 520)
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(
             rootView: PopoverContentView(fanManager: fanManager)
@@ -50,12 +50,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             selector: #selector(handleWakeNotification(_:)),
             name: NSWorkspace.screensDidWakeNotification,
             object: nil)
+        NotificationCenter.default.addObserver(self,
+            selector: #selector(handleClockChangeNotification(_:)),
+            name: NSNotification.Name.NSSystemClockDidChange,
+            object: nil)
+        NotificationCenter.default.addObserver(self,
+            selector: #selector(handleClockChangeNotification(_:)),
+            name: NSNotification.Name.NSSystemTimeZoneDidChange,
+            object: nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         fanManager?.restoreAutoBeforeQuit()
         if let m = eventMonitor { NSEvent.removeMonitor(m) }
         workspaceNotifications.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
     }
 
     func updateMenuBar(_ button: NSStatusBarButton) {
@@ -132,5 +141,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = statusItem.button {
             updateMenuBar(button)
         }
+    }
+
+    @objc private func handleClockChangeNotification(_ notification: Notification) {
+        fanManager.reconcileScheduleAfterClockChange()
     }
 }

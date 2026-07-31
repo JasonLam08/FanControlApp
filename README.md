@@ -22,9 +22,14 @@ open FanControl-Installer-1.0.5.dmg
 - 菜单栏风扇图标使用系统 `fan.fill` 四叶扇图标。
 - 自动模式下图标为白色；任一风扇处于手动模式时图标变为 `#0A84FF` 蓝色。
 - 弹窗内提供风扇模式：Auto、Normal、Boost、Max。
+- 支持每日定时：可设置开始/结束时间及 Normal、Boost、Max 模式，支持跨午夜时段。
+- 定时结束会恢复 Apple Auto；应用重启、系统时间变化、睡眠和唤醒后会自动校准当前时段。
+- Auto 按钮提供 3 秒可取消窗口；紧接着选择 Normal、Boost 或 Max 时不会先触发硬件停转。
+- 从已停转的 Auto 切到 Normal/Boost 时会短暂使用 Max 助推，检测到实际 RPM 后自动回落到所选目标。
+- 手动模式和目标转速均会通过 SMC 读回校验；失败时恢复 Apple Auto。
 - 调节风扇目标转速会立即进入手动模式，不需要额外点击 Set。
 - Auto 模式下仍会读取并展示风扇 RPM。
-- 睡眠或熄屏前会自动恢复风扇为 Auto；唤醒后会恢复之前的手动目标转速。
+- 睡眠或熄屏前会自动恢复风扇为 Auto；未启用定时时，唤醒后恢复之前的手动目标，启用定时时则按当前时段重新校准。
 - App 图标使用 08B 风格的蓝色风扇图案。
 
 ### 界面截图
@@ -60,6 +65,15 @@ chmod +x build.sh
 build/FanControl.app
 ```
 
+每日定时规则测试：
+
+```bash
+swiftc -module-cache-path build/TestModuleCache \
+  FanControl/FanSchedule.swift Tests/FanSchedulePolicyTests.swift \
+  -o build/FanSchedulePolicyTests
+./build/FanSchedulePolicyTests
+```
+
 ### 安装 Helper
 
 手动风扇控制需要安装 privileged helper：
@@ -89,6 +103,7 @@ chmod +x package-dmg.sh
 FanControl/
 ├── AppDelegate.swift
 ├── FanControlHelper.swift
+├── FanSchedule.swift
 ├── FanManager.swift
 ├── HIDSensorService.swift
 ├── HelperClient.swift
@@ -102,6 +117,7 @@ build.sh
 install-helper.sh
 package-dmg.sh
 Info.plist
+Tests/FanSchedulePolicyTests.swift
 ```
 
 ### 注意事项
@@ -134,9 +150,14 @@ open FanControl-Installer-1.0.5.dmg
 - Fan icon uses the filled system fan glyph in the menu bar.
 - Auto mode uses white icon; any manual fan mode uses `#0A84FF`.
 - Fan modes in the popover: Auto, Normal, Boost, Max.
+- Daily scheduling with start/stop times, Normal/Boost/Max modes, and overnight windows.
+- Schedule stop restores Apple Auto; launch, clock changes, sleep, and wake all reconcile the current window.
+- Auto has a three-second cancellation window, so choosing Normal, Boost, or Max immediately afterwards does not trigger a hardware spin-down first.
+- When stopped fans leave Auto for Normal or Boost, a brief Max spin-up starts the blades before settling on the selected target.
+- Manual mode and target RPM are verified through SMC readback; failures restore Apple Auto.
 - Direct fan target changes switch to manual mode immediately.
 - Auto mode still reads and displays fan RPM.
-- Before sleep or screen sleep, the app restores fans to Auto; after wake, it reapplies the previous manual targets.
+- Before sleep or screen sleep, the app restores fans to Auto; after wake, it restores manual targets when scheduling is off, or reconciles the current schedule window when scheduling is on.
 - App bundle icon uses the 08B-style blue fan logo.
 
 ### Screenshots
@@ -172,6 +193,15 @@ The app bundle is generated at:
 build/FanControl.app
 ```
 
+Run the daily schedule policy tests:
+
+```bash
+swiftc -module-cache-path build/TestModuleCache \
+  FanControl/FanSchedule.swift Tests/FanSchedulePolicyTests.swift \
+  -o build/FanSchedulePolicyTests
+./build/FanSchedulePolicyTests
+```
+
 ### Install Helper
 
 Manual fan control requires the privileged helper:
@@ -201,6 +231,7 @@ The script creates a minimal installer DMG with only:
 FanControl/
 ├── AppDelegate.swift
 ├── FanControlHelper.swift
+├── FanSchedule.swift
 ├── FanManager.swift
 ├── HIDSensorService.swift
 ├── HelperClient.swift
@@ -214,6 +245,7 @@ build.sh
 install-helper.sh
 package-dmg.sh
 Info.plist
+Tests/FanSchedulePolicyTests.swift
 ```
 
 ### Notes

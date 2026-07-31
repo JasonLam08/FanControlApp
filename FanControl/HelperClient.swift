@@ -9,6 +9,16 @@ final class HelperClient {
         send(command: "set \(index) \(Int(rpm.rounded()))")
     }
 
+    func setAllFansPercent(_ percent: Double) -> Bool {
+        let basisPoints = Int((percent * 10_000).rounded())
+        return send(command: "setall \(basisPoints)")
+    }
+
+    func spinUpAndSetAllFansPercent(_ percent: Double) -> Bool {
+        let basisPoints = Int((percent * 10_000).rounded())
+        return send(command: "rampall \(basisPoints)")
+    }
+
     func setAutoMode(index: Int) -> Bool {
         send(command: "auto \(index)")
     }
@@ -25,6 +35,27 @@ final class HelperClient {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
+
+        // rampall may briefly run Max until stopped fans report motion.
+        var timeout = timeval(tv_sec: 7, tv_usec: 0)
+        withUnsafePointer(to: &timeout) { pointer in
+            _ = setsockopt(
+                fd,
+                SOL_SOCKET,
+                SO_RCVTIMEO,
+                pointer,
+                socklen_t(MemoryLayout<timeval>.size)
+            )
+            _ = setsockopt(
+                fd,
+                SOL_SOCKET,
+                SO_SNDTIMEO,
+                pointer,
+                socklen_t(MemoryLayout<timeval>.size)
+            )
+        }
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)

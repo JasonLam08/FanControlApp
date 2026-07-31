@@ -38,10 +38,25 @@ class FanManager: ObservableObject {
     @Published var temperatureSensors: [TemperatureSensorReading] = []
     @Published var fanStatus: String = "Waiting for fan data..."
     @Published var controlStatus: String = ""
+    @Published private(set) var helperStatus: String = ""
+    @Published private(set) var activePreset: String?
+    @Published private(set) var requestedPreset: String?
+    @Published private(set) var isApplyingMode = false
+    @Published private(set) var hasControlError = false
+    @Published private(set) var schedule = FanScheduleStore.load()
+    @Published private(set) var isScheduleActive = false
+    @Published private(set) var isScheduleApplied = false
+    @Published private(set) var nextScheduleBoundary: Date?
 
     private var timer: Timer?
     private var burstRefreshTimer: Timer?
+    private var scheduleBoundaryTimer: Timer?
+    private var scheduleSafetyTimer: Timer?
+    private var pendingAutoRequest: DispatchWorkItem?
     private var lastBurstImmediateRead = Date.distantPast
+    private var lastSchedulePhase: Bool?
+    private var pendingScheduleApplication = false
+    private var scheduleApplicationPending = false
     private var savedManualTargetsBeforeSleep: [Int: Double] = [:]
     private var sleepAutoModeActive = false
     private let smcService = SMCService()
@@ -53,11 +68,13 @@ class FanManager: ObservableObject {
         log("Init - starting sensor read")
         doRead()
         startMonitoring()
+        startScheduleMonitoring()
     }
 
     deinit {
         restoreAutoBeforeQuit()
         stopMonitoring()
+        stopScheduleMonitoring()
     }
 
     func log(_ msg: String) {
@@ -86,6 +103,153 @@ class FanManager: ObservableObject {
 
     func refresh() {
         doRead()
+    }
+
+    // MARK: - Daily Schedule
+
+    var scheduleSummaryText: String {
+        guard schedule.isEnabled else { return "Off" }
+        let overnight = schedule.crossesMidnight ? " · next day" : ""
+        return "\(schedule.rangeText)\(overnight) · \(schedule.mode.title)"
+    }
+
+    @discardableResult
+    func updateSchedule(_ newSchedule: DailyFanSchedule) -> Bool {
+        guard newSchedule.isValid else {
+            controlStatus = "Start and end time must be different."
+            return false
+        }
+
+        let wasEnabled = schedule.isEnabled
+        schedule = newSchedule
+        FanScheduleStore.save(newSchedule)
+        lastSchedulePhase = nil
+        pendingScheduleApplication = false
+        scheduleApplicationPending = false
+        isScheduleApplied = false
+
+        if newSchedule.isEnabled {
+            log("Schedule saved: \(newSchedule.rangeText), mode=\(newSchedule.mode.title)")
+            reconcileSchedule(force: true)
+        } else {
+            isScheduleActive = false
+            isScheduleApplied = false
+            nextScheduleBoundary = nil
+            scheduleBoundaryTimer?.invalidate()
+            scheduleBoundaryTimer = nil
+
+            if wasEnabled {
+                log("Schedule disabled; restoring Apple Auto mode")
+                resetAllToAuto()
+            }
+        }
+        return true
+    }
+
+    func reconcileScheduleAfterClockChange() {
+        lastSchedulePhase = nil
+        reconcileSchedule(force: true)
+    }
+
+    private func startScheduleMonitoring() {
+        stopScheduleMonitoring()
+
+        scheduleSafetyTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
+            self?.reconcileSchedule(force: false)
+        }
+        scheduleSafetyTimer?.tolerance = 3.0
+        reconcileSchedule(force: false)
+    }
+
+    private func stopScheduleMonitoring() {
+        scheduleBoundaryTimer?.invalidate()
+        scheduleBoundaryTimer = nil
+        scheduleSafetyTimer?.invalidate()
+        scheduleSafetyTimer = nil
+    }
+
+    private func reconcileSchedule(force: Bool, now: Date = Date()) {
+        guard schedule.isEnabled, schedule.isValid else {
+            isScheduleActive = false
+            nextScheduleBoundary = nil
+            scheduleBoundaryTimer?.invalidate()
+            scheduleBoundaryTimer = nil
+            lastSchedulePhase = nil
+            pendingScheduleApplication = false
+            scheduleApplicationPending = false
+            isScheduleApplied = false
+            return
+        }
+
+        let active = schedule.isActive(at: now)
+        let phaseChanged = lastSchedulePhase != active
+        isScheduleActive = active
+        lastSchedulePhase = active
+        scheduleNextBoundary(after: now)
+
+        guard force || phaseChanged || scheduleApplicationPending else { return }
+        guard !fans.isEmpty else {
+            pendingScheduleApplication = true
+            return
+        }
+
+        pendingScheduleApplication = false
+        if active {
+            log("Schedule start: applying \(schedule.mode.title) mode")
+            scheduleApplicationPending = true
+            isScheduleApplied = false
+            setAllFansPercent(schedule.mode.speedPercent)
+        } else {
+            log("Schedule end: restoring Apple Auto mode")
+            scheduleApplicationPending = false
+            isScheduleApplied = false
+            resetAllToAuto()
+        }
+    }
+
+    private func scheduleNextBoundary(after now: Date) {
+        scheduleBoundaryTimer?.invalidate()
+        scheduleBoundaryTimer = nil
+
+        guard let boundary = schedule.nextBoundary(after: now) else {
+            nextScheduleBoundary = nil
+            return
+        }
+
+        nextScheduleBoundary = boundary
+        let interval = max(boundary.timeIntervalSince(now), 0.25)
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            self?.reconcileSchedule(force: true)
+        }
+        timer.tolerance = 0.5
+        scheduleBoundaryTimer = timer
+    }
+
+    private func scheduleDidReceiveFanData() {
+        guard schedule.isEnabled, !fans.isEmpty else { return }
+
+        if pendingScheduleApplication {
+            pendingScheduleApplication = false
+            reconcileSchedule(force: true)
+            return
+        }
+
+        guard scheduleApplicationPending, schedule.isActive(at: Date()) else { return }
+        if scheduledTargetsAreApplied() {
+            scheduleApplicationPending = false
+            isScheduleApplied = true
+            log("Schedule mode verified by SMC readback")
+        }
+    }
+
+    private func scheduledTargetsAreApplied() -> Bool {
+        guard !fans.isEmpty else { return false }
+        let percent = schedule.mode.speedPercent
+        return fans.allSatisfy { fan in
+            guard fan.canControl, fan.isManual else { return false }
+            let expected = fan.minimumSpeed + (fan.maximumSpeed - fan.minimumSpeed) * percent
+            return abs(fan.targetSpeed - expected) <= 2
+        }
     }
 
     func prepareForSleep() {
@@ -135,6 +299,18 @@ class FanManager: ObservableObject {
     }
 
     func restoreAfterWake() {
+        if schedule.isEnabled {
+            savedManualTargetsBeforeSleep = [:]
+            sleepAutoModeActive = false
+            log("Wake: reconciling the daily schedule")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                self.lastSchedulePhase = nil
+                self.reconcileSchedule(force: true)
+                self.startBurstRefresh(duration: 8.0, interval: 0.7)
+            }
+            return
+        }
+
         guard sleepAutoModeActive else {
             startBurstRefresh(duration: 4.0, interval: 0.8)
             return
@@ -246,10 +422,14 @@ class FanManager: ObservableObject {
                 self.fanStatus = parsedFans.isEmpty
                     ? "AppleSMC is available, but no fan RPM key was found."
                     : "AppleSMC direct: fan RPM and manual target control are available."
-                self.controlStatus = parsedFans.isEmpty
+                self.helperStatus = parsedFans.isEmpty
                     ? ""
                     : (helperAvailable ? "Root helper connected." : "Manual control needs helper: sudo ./install-helper.sh")
+                if !self.isApplyingMode {
+                    self.activePreset = self.detectPreset(in: parsedFans)
+                }
                 self.isConnected = true
+                self.scheduleDidReceiveFanData()
             }
             return true
         }
@@ -375,6 +555,7 @@ class FanManager: ObservableObject {
                 self.thermal.cpuTemp = cpuTemp
                 self.fans = parsedFans
                 self.isConnected = true
+                self.scheduleDidReceiveFanData()
             }
         } else {
             log("ioreg: no fan/temp data found")
@@ -403,6 +584,8 @@ class FanManager: ObservableObject {
     // MARK: - Fan Control
 
     func setFanSpeed(fanIndex: Int, rpm: Double) {
+        cancelPendingAutoRequest()
+        beginModeApplication("Manual", message: "Applying manual fan target...")
         startBurstRefresh()
         smcQueue.async { [weak self] in
             guard let self = self else { return }
@@ -424,6 +607,7 @@ class FanManager: ObservableObject {
             let clamped = Swift.min(Swift.max(rpm, minimum), maximum)
             if self.writeFanDirect(prefix: prefix, rpm: clamped) {
                 self.log("Set fan \(fanIndex + 1): target \(Int(clamped)) RPM")
+                self.completeModeApplication("Manual", message: "Manual fan target applied.")
                 self.markFan(fanIndex, targetRPM: clamped, isManual: true)
                 self.doRead()
                 return
@@ -431,12 +615,12 @@ class FanManager: ObservableObject {
 
             if self.helperClient.setFanSpeed(index: fanIndex, rpm: clamped) {
                 self.log("Set fan \(fanIndex + 1): target \(Int(clamped)) RPM via helper")
-                DispatchQueue.main.async { self.controlStatus = "Root helper connected." }
+                self.completeModeApplication("Manual", message: "Manual fan target applied.")
                 self.markFan(fanIndex, targetRPM: clamped, isManual: true)
                 self.doRead()
             } else {
                 self.log("Set fan \(fanIndex + 1): write needs root helper. Run: sudo ./install-helper.sh")
-                DispatchQueue.main.async { self.controlStatus = "Manual control needs helper: sudo ./install-helper.sh" }
+                self.failModeApplication("Manual control failed. Check the Root Helper.")
             }
         }
     }
@@ -450,8 +634,7 @@ class FanManager: ObservableObject {
                 return
             }
 
-            let key = "F\(fanIndex)Md"
-            if self.smcService.writeValue(key, value: 0) {
+            if self.writeVerifiedAutoDirect(prefix: "F\(fanIndex)") {
                 self.log("Auto fan \(fanIndex + 1): restored")
                 self.markFan(fanIndex, isManual: false)
             } else if self.helperClient.setAutoMode(index: fanIndex) {
@@ -467,47 +650,271 @@ class FanManager: ObservableObject {
     }
 
     func setAllFansPercent(_ percent: Double) {
+        cancelPendingAutoRequest()
         let normalized = percent > 1 ? percent / 100.0 : percent
-        let snapshot = fans
-        for fan in snapshot where fan.canControl {
-            let rpm = fan.minimumSpeed + (fan.maximumSpeed - fan.minimumSpeed) * Swift.min(Swift.max(normalized, 0), 1)
-            setFanSpeed(fanIndex: fan.id, rpm: rpm)
+        let clampedPercent = Swift.min(Swift.max(normalized, 0), 1)
+        let preset = presetTitle(for: clampedPercent)
+        let needsSpinUp = (preset == "Normal" || preset == "Boost") &&
+            fans.contains { !$0.isManual && $0.actualSpeed < 100 }
+        let applicationMessage = needsSpinUp
+            ? "Starting \(preset) with a brief Max spin-up..."
+            : "Applying \(preset) mode..."
+        beginModeApplication(preset, message: applicationMessage)
+        let targets = fans.compactMap { fan -> (index: Int, rpm: Double)? in
+            guard fan.canControl else { return nil }
+            return (
+                index: fan.id,
+                rpm: fan.minimumSpeed + (fan.maximumSpeed - fan.minimumSpeed) * clampedPercent
+            )
+        }
+        guard !targets.isEmpty else {
+            failModeApplication("No controllable fans are available.")
+            return
+        }
+
+        startBurstRefresh()
+        smcQueue.async { [weak self] in
+            guard let self = self else { return }
+
+            if needsSpinUp {
+                if self.helperClient.spinUpAndSetAllFansPercent(clampedPercent) {
+                    self.log("Set all fans: \(preset) with stopped-fan spin-up via helper")
+                    self.completeModeApplication(preset, message: "\(preset) mode applied.")
+                    self.markFansManual(targets)
+                    self.doRead()
+                    return
+                }
+                self.log("Set all fans: spin-up command unavailable; falling back to direct target")
+            }
+
+            if self.writeAllFansDirect(targets: targets) {
+                self.log("Set all fans: \(Int((clampedPercent * 100).rounded()))%")
+                self.completeModeApplication(preset, message: "\(preset) mode applied.")
+                self.markFansManual(targets)
+                self.doRead()
+                return
+            }
+
+            // New helpers support an atomic two-phase transition. If an older
+            // installed helper rejects setall, fall back to its single-fan command.
+            if self.helperClient.setAllFansPercent(clampedPercent) {
+                self.log("Set all fans: \(Int((clampedPercent * 100).rounded()))% via helper")
+                self.completeModeApplication(preset, message: "\(preset) mode applied.")
+                self.markFansManual(targets)
+                self.doRead()
+                return
+            }
+
+            self.log("Set all fans: batch command unavailable; using compatible fallback")
+            for target in targets {
+                self.setFanSpeed(fanIndex: target.index, rpm: target.rpm)
+            }
         }
     }
 
     func resetAllToAuto() {
+        cancelPendingAutoRequest()
+        beginModeApplication("Auto", message: "Restoring Apple Auto mode...")
         startBurstRefresh()
-        let count = fans.isEmpty ? Int(smcService.readValue("FNum") ?? 0) : fans.count
-        for index in 0..<count {
-            setAutoMode(fanIndex: index)
+        smcQueue.async { [weak self] in
+            guard let self = self else { return }
+            let smcCount = max(0, min(Int(self.smcService.readValue("FNum") ?? 0), 8))
+            let count = max(smcCount, min(self.fans.count, 8))
+            var directOK = count > 0
+
+            for index in 0..<count {
+                directOK = self.writeVerifiedAutoDirect(prefix: "F\(index)") && directOK
+            }
+
+            let restored = directOK || self.helperClient.resetAllToAuto()
+            if restored {
+                self.log("All fans: Apple Auto restored")
+                DispatchQueue.main.async {
+                    for index in self.fans.indices {
+                        self.fans[index].isManual = false
+                    }
+                }
+                self.completeModeApplication("Auto", message: "Apple Auto mode active.")
+                self.doRead()
+            } else {
+                self.log("All fans: failed to restore Apple Auto")
+                self.failModeApplication("Could not restore Apple Auto mode.")
+            }
         }
     }
 
+    func requestAllToAuto() {
+        cancelPendingAutoRequest()
+        beginModeApplication(
+            "Auto",
+            message: "Auto will apply in 3s. Choose another mode to cancel."
+        )
+
+        let request = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.pendingAutoRequest = nil
+            self.resetAllToAuto()
+        }
+        pendingAutoRequest = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: request)
+    }
+
+    private func cancelPendingAutoRequest() {
+        let hadPendingRequest = pendingAutoRequest != nil
+        pendingAutoRequest?.cancel()
+        pendingAutoRequest = nil
+        if hadPendingRequest {
+            DispatchQueue.main.async {
+                if self.requestedPreset == "Auto" {
+                    self.requestedPreset = nil
+                    self.isApplyingMode = false
+                }
+            }
+        }
+    }
+
+    private func beginModeApplication(_ preset: String, message: String) {
+        DispatchQueue.main.async {
+            self.requestedPreset = preset
+            self.isApplyingMode = true
+            self.hasControlError = false
+            self.controlStatus = message
+        }
+    }
+
+    private func completeModeApplication(_ preset: String, message: String) {
+        DispatchQueue.main.async {
+            self.activePreset = preset
+            self.requestedPreset = nil
+            self.isApplyingMode = false
+            self.hasControlError = false
+            self.controlStatus = message
+        }
+    }
+
+    private func failModeApplication(_ message: String) {
+        DispatchQueue.main.async {
+            self.requestedPreset = nil
+            self.isApplyingMode = false
+            self.hasControlError = true
+            self.controlStatus = message
+        }
+    }
+
+    private func presetTitle(for percent: Double) -> String {
+        if abs(percent - 0.40) < 0.001 { return "Normal" }
+        if abs(percent - 0.70) < 0.001 { return "Boost" }
+        if abs(percent - 1.00) < 0.001 { return "Max" }
+        return "Manual"
+    }
+
+    private func detectPreset(in fanSnapshot: [FanInfo]) -> String? {
+        guard !fanSnapshot.isEmpty else { return nil }
+        if fanSnapshot.allSatisfy({ !$0.isManual }) { return "Auto" }
+        guard fanSnapshot.allSatisfy(\.isManual) else { return "Manual" }
+
+        for (title, percent) in [("Normal", 0.40), ("Boost", 0.70), ("Max", 1.00)] {
+            let matches = fanSnapshot.allSatisfy { fan in
+                let expected = fan.minimumSpeed + (fan.maximumSpeed - fan.minimumSpeed) * percent
+                return abs(fan.targetSpeed - expected) <= 2
+            }
+            if matches { return title }
+        }
+        return "Manual"
+    }
+
     func restoreAutoBeforeQuit() {
+        cancelPendingAutoRequest()
         smcQueue.sync {
-            guard smcService.isOpen || smcService.open() else { return }
-            let count = max(0, min(Int(smcService.readValue("FNum") ?? Double(fans.count)), 8))
-            var directOK = true
-            for index in 0..<count {
-                directOK = smcService.writeValue("F\(index)Md", value: 0) && directOK
+            if smcService.isOpen || smcService.open() {
+                let count = max(0, min(Int(smcService.readValue("FNum") ?? Double(fans.count)), 8))
+                for index in 0..<count {
+                    _ = smcService.writeValue("F\(index)Md", value: 0)
+                }
             }
-            if !directOK {
-                _ = helperClient.resetAllToAuto()
-            }
+            // The helper is the authoritative fallback when the unprivileged app
+            // cannot open AppleSMC or has not populated its fan list yet.
+            _ = helperClient.resetAllToAuto()
         }
     }
 
     private func writeFanDirect(prefix: String, rpm: Double) -> Bool {
+        // Apple silicon clears F*Tg while entering manual mode, so mode must be
+        // changed first. Never report success until the target can be read back.
         guard smcService.writeValue("\(prefix)Md", value: 1) else {
             return false
         }
 
-        guard smcService.writeValue("\(prefix)Tg", value: rpm) else {
+        guard writeVerifiedTargetDirect(prefix: prefix, rpm: rpm) else {
             _ = smcService.writeValue("\(prefix)Md", value: 0)
             return false
         }
 
         return true
+    }
+
+    private func writeAllFansDirect(targets: [(index: Int, rpm: Double)]) -> Bool {
+        for target in targets {
+            guard smcService.writeValue("F\(target.index)Md", value: 1) else {
+                for rollback in targets {
+                    _ = smcService.writeValue("F\(rollback.index)Md", value: 0)
+                }
+                return false
+            }
+        }
+
+        for target in targets {
+            guard writeVerifiedTargetDirect(prefix: "F\(target.index)", rpm: target.rpm) else {
+                for rollback in targets {
+                    _ = smcService.writeValue("F\(rollback.index)Md", value: 0)
+                }
+                return false
+            }
+        }
+        return true
+    }
+
+    private func writeVerifiedTargetDirect(prefix: String, rpm: Double) -> Bool {
+        let retryDelays: [TimeInterval] = [0.010, 0.025, 0.060]
+        for delay in retryDelays {
+            guard smcService.writeValue("\(prefix)Tg", value: rpm) else { continue }
+            Thread.sleep(forTimeInterval: delay)
+
+            guard let mode = smcService.readValue("\(prefix)Md"),
+                  let target = smcService.readValue("\(prefix)Tg")
+            else { continue }
+
+            if mode >= 0.5, abs(target - rpm) <= 2 {
+                return true
+            }
+
+            if mode < 0.5 {
+                guard smcService.writeValue("\(prefix)Md", value: 1) else { return false }
+            }
+        }
+        return false
+    }
+
+    private func writeVerifiedAutoDirect(prefix: String) -> Bool {
+        let retryDelays: [TimeInterval] = [0.010, 0.025, 0.060]
+        for delay in retryDelays {
+            guard smcService.writeValue("\(prefix)Md", value: 0) else { continue }
+            Thread.sleep(forTimeInterval: delay)
+            if (smcService.readValue("\(prefix)Md") ?? 1) < 0.5 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func markFansManual(_ targets: [(index: Int, rpm: Double)]) {
+        DispatchQueue.main.async {
+            for target in targets {
+                guard let index = self.fans.firstIndex(where: { $0.id == target.index }) else { continue }
+                self.fans[index].targetSpeed = target.rpm
+                self.fans[index].isManual = true
+            }
+        }
     }
 
     private func markFan(_ fanIndex: Int, targetRPM: Double? = nil, isManual: Bool) {
@@ -595,6 +1002,7 @@ class FanManager: ObservableObject {
                 self.thermal.gpuTemp = gpuTemp
                 self.fans = parsedFans
                 self.isConnected = true
+                self.scheduleDidReceiveFanData()
             }
         } else {
             log("No temp/fan data parsed from output")
