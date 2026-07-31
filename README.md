@@ -7,7 +7,7 @@ FanControlApp 是一个 macOS 菜单栏风扇监控与风扇控制实验应用�
 最新版安装包放在仓库根目录：
 
 ```bash
-open FanControl-Installer-1.0.5.dmg
+open FanControl-Installer-1.0.6.dmg
 ```
 
 ### 功能
@@ -88,9 +88,9 @@ sudo ./install-helper.sh
 
 ```bash
 chmod +x package-dmg.sh
-./package-dmg.sh 1.0.5
+./package-dmg.sh 1.0.6
 # 可选：第二个参数指定导出目录
-./package-dmg.sh 1.0.5 /Users/your-name/Downloads
+./package-dmg.sh 1.0.6 /Users/your-name/Downloads
 ```
 
 打包脚本会生成一个最小安装包，只包含：
@@ -137,7 +137,7 @@ FanControlApp is a macOS menu bar fan monitor and fan-control experiment for App
 The latest packaged installer is kept at the repository root:
 
 ```bash
-open FanControl-Installer-1.0.5.dmg
+open FanControl-Installer-1.0.6.dmg
 ```
 
 ### Features
@@ -218,9 +218,9 @@ The packaged DMG installs the app, helper, and LaunchDaemon together.
 
 ```bash
 chmod +x package-dmg.sh
-./package-dmg.sh 1.0.5
+./package-dmg.sh 1.0.6
 # Optional: pass the export directory as the second argument
-./package-dmg.sh 1.0.5 /Users/your-name/Downloads
+./package-dmg.sh 1.0.6 /Users/your-name/Downloads
 ```
 
 The script creates a minimal installer DMG with only:
